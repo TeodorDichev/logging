@@ -154,7 +154,7 @@ var _ = Describe("OutputPlugin plugin", func() {
 					},
 				}
 
-				err := plugin.SendRecord(entry)
+				err := plugin.SendRecord(entry, nil)
 				Expect(err).NotTo(HaveOccurred())
 
 				// Verify metrics
@@ -173,7 +173,7 @@ var _ = Describe("OutputPlugin plugin", func() {
 					},
 				}
 
-				err := plugin.SendRecord(entry)
+				err := plugin.SendRecord(entry, nil)
 				Expect(err).NotTo(HaveOccurred())
 
 				// Should not error on conversion
@@ -186,7 +186,7 @@ var _ = Describe("OutputPlugin plugin", func() {
 					Record:    map[string]any{},
 				}
 
-				err := plugin.SendRecord(entry)
+				err := plugin.SendRecord(entry, nil)
 				Expect(err).NotTo(HaveOccurred())
 			})
 
@@ -205,7 +205,7 @@ var _ = Describe("OutputPlugin plugin", func() {
 					},
 				}
 
-				err := plugin.SendRecord(entry)
+				err := plugin.SendRecord(entry, nil)
 				Expect(err).NotTo(HaveOccurred())
 			})
 		})
@@ -223,7 +223,7 @@ var _ = Describe("OutputPlugin plugin", func() {
 					},
 				}
 
-				err := plugin.SendRecord(entry)
+				err := plugin.SendRecord(entry, nil)
 				Expect(err).NotTo(HaveOccurred())
 
 				// Should not have metadata extraction errors
@@ -245,12 +245,73 @@ var _ = Describe("OutputPlugin plugin", func() {
 					},
 				}
 
-				err = plugin.SendRecord(entry)
+				err = plugin.SendRecord(entry, nil)
 				Expect(err).NotTo(HaveOccurred())
 
 				// Should not increment error or missing metadata counters
 				Expect(promtest.ToFloat64(testMetrics.Errors.WithLabelValues(metrics.ErrorCanNotExtractMetadataFromTag))).To(BeZero())
 				Expect(promtest.ToFloat64(testMetrics.LogsWithoutMetadata.WithLabelValues(metrics.MissingMetadataType))).To(BeZero())
+			})
+
+			Context("with metadata parsed from the chunk tag", func() {
+				const flushTag = "kube.test-pod_default_nginx-1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef.log"
+
+				It("should not parse the tag when the fallback is disabled", func() {
+					Expect(plugin.ParseTag(flushTag)).To(BeNil())
+				})
+
+				It("should parse the kubernetes metadata from the tag", func() {
+					cfg.PluginConfig.KubernetesMetadata.FallbackToTagWhenMetadataIsMissing = true
+					plugin.Close()
+					var err error
+					plugin, err = NewPlugin(cfg, logger, testMetrics, nil)
+					Expect(err).NotTo(HaveOccurred())
+
+					Expect(plugin.ParseTag(flushTag)).To(Equal(map[string]any{
+						"pod_name":       "test-pod",
+						"namespace_name": "default",
+						"container_name": "nginx",
+						"container_id":   "1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef",
+					}))
+					Expect(plugin.ParseTag("invalid-tag-format")).To(BeNil())
+				})
+
+				It("should use the pre-parsed metadata without needing the tag in the record", func() {
+					cfg.PluginConfig.KubernetesMetadata.FallbackToTagWhenMetadataIsMissing = true
+					plugin.Close()
+					var err error
+					plugin, err = NewPlugin(cfg, logger, testMetrics, nil)
+					Expect(err).NotTo(HaveOccurred())
+
+					tagMeta := plugin.ParseTag(flushTag)
+					Expect(tagMeta).NotTo(BeNil())
+
+					entry := types.OutputEntry{
+						Timestamp: time.Now(),
+						Record:    map[string]any{"log": "test"},
+					}
+
+					Expect(plugin.SendRecord(entry, tagMeta)).To(Succeed())
+					Expect(entry.Record["kubernetes"]).To(Equal(tagMeta))
+					Expect(promtest.ToFloat64(testMetrics.Errors.WithLabelValues(metrics.ErrorCanNotExtractMetadataFromTag))).To(BeZero())
+				})
+
+				It("should not override metadata already present in the record", func() {
+					cfg.PluginConfig.KubernetesMetadata.FallbackToTagWhenMetadataIsMissing = true
+					plugin.Close()
+					var err error
+					plugin, err = NewPlugin(cfg, logger, testMetrics, nil)
+					Expect(err).NotTo(HaveOccurred())
+
+					existing := map[string]any{"namespace_name": "other"}
+					entry := types.OutputEntry{
+						Timestamp: time.Now(),
+						Record:    map[string]any{"log": "test", "kubernetes": existing},
+					}
+
+					Expect(plugin.SendRecord(entry, plugin.ParseTag(flushTag))).To(Succeed())
+					Expect(entry.Record["kubernetes"]).To(Equal(existing))
+				})
 			})
 
 			It("should increment error metric when metadata extraction fails", func() {
@@ -268,7 +329,7 @@ var _ = Describe("OutputPlugin plugin", func() {
 					},
 				}
 
-				err = plugin.SendRecord(entry)
+				err = plugin.SendRecord(entry, nil)
 				// Should not return error, just log it
 				Expect(err).NotTo(HaveOccurred())
 
@@ -294,7 +355,7 @@ var _ = Describe("OutputPlugin plugin", func() {
 					},
 				}
 
-				err = plugin.SendRecord(entry)
+				err = plugin.SendRecord(entry, nil)
 				Expect(err).NotTo(HaveOccurred())
 
 				// Should increment missing metadata metric
@@ -315,7 +376,7 @@ var _ = Describe("OutputPlugin plugin", func() {
 					},
 				}
 
-				err := plugin.SendRecord(entry)
+				err := plugin.SendRecord(entry, nil)
 				Expect(err).NotTo(HaveOccurred())
 
 				Eventually(func() float64 {
@@ -333,7 +394,7 @@ var _ = Describe("OutputPlugin plugin", func() {
 					},
 				}
 
-				err := plugin.SendRecord(entry)
+				err := plugin.SendRecord(entry, nil)
 				Expect(err).NotTo(HaveOccurred())
 
 				// NoopClient increments DroppedLogs in Handle
@@ -491,7 +552,7 @@ var _ = Describe("OutputPlugin plugin", func() {
 								"record":    j,
 							},
 						}
-						err := plugin.SendRecord(entry)
+						err := plugin.SendRecord(entry, nil)
 						Expect(err).NotTo(HaveOccurred())
 					}
 				}(i)
@@ -524,7 +585,7 @@ var _ = Describe("OutputPlugin plugin", func() {
 								"log": fmt.Sprintf("log %d-%d", id, j),
 							},
 						}
-						_ = plugin.SendRecord(entry)
+						_ = plugin.SendRecord(entry, nil)
 						time.Sleep(10 * time.Millisecond)
 					}
 				}(i)
@@ -558,7 +619,7 @@ var _ = Describe("OutputPlugin plugin", func() {
 						"index": i,
 					},
 				}
-				err := plugin.SendRecord(entry)
+				err := plugin.SendRecord(entry, nil)
 				Expect(err).NotTo(HaveOccurred())
 			}
 
@@ -589,7 +650,7 @@ var _ = Describe("OutputPlugin plugin", func() {
 						"log": fmt.Sprintf("overflow test message %d", i),
 					},
 				}
-				err := plugin.SendRecord(entry)
+				err := plugin.SendRecord(entry, nil)
 				Expect(err).NotTo(HaveOccurred())
 			}
 
@@ -608,7 +669,7 @@ var _ = Describe("OutputPlugin plugin", func() {
 				Timestamp: time.Now(),
 				Record:    map[string]any{"log": "test1"},
 			}
-			err = plugin1.SendRecord(entry1)
+			err = plugin1.SendRecord(entry1, nil)
 			Expect(err).NotTo(HaveOccurred())
 
 			count1 := promtest.ToFloat64(testMetrics.IncomingLogs.WithLabelValues("garden"))
@@ -624,7 +685,7 @@ var _ = Describe("OutputPlugin plugin", func() {
 				Timestamp: time.Now(),
 				Record:    map[string]any{"log": "test1"},
 			}
-			err = plugin2.SendRecord(entry2)
+			err = plugin2.SendRecord(entry2, nil)
 			Expect(err).NotTo(HaveOccurred())
 
 			Eventually(func() float64 {
@@ -723,7 +784,7 @@ var _ = Describe("OutputPlugin plugin", func() {
 
 			initialIncoming := promtest.ToFloat64(testMetrics.IncomingLogs.WithLabelValues(shootNamespace))
 
-			err = plugin.SendRecord(entry)
+			err = plugin.SendRecord(entry, nil)
 			Expect(err).NotTo(HaveOccurred())
 
 			// Verify metrics show the log was processed
@@ -744,7 +805,7 @@ var _ = Describe("OutputPlugin plugin", func() {
 
 			initialSeedIncoming := promtest.ToFloat64(testMetrics.IncomingLogs.WithLabelValues("garden"))
 
-			err = plugin.SendRecord(entry)
+			err = plugin.SendRecord(entry, nil)
 			Expect(err).NotTo(HaveOccurred())
 
 			// Verify it went to seed
@@ -804,9 +865,9 @@ var _ = Describe("OutputPlugin plugin", func() {
 				},
 			}
 
-			err = plugin.SendRecord(entry1)
+			err = plugin.SendRecord(entry1, nil)
 			Expect(err).NotTo(HaveOccurred())
-			err = plugin.SendRecord(entry2)
+			err = plugin.SendRecord(entry2, nil)
 			Expect(err).NotTo(HaveOccurred())
 
 			// Verify metrics for both shoots
@@ -859,7 +920,7 @@ var _ = Describe("OutputPlugin plugin", func() {
 				},
 			}
 
-			err = plugin.SendRecord(entry)
+			err = plugin.SendRecord(entry, nil)
 			Expect(err).NotTo(HaveOccurred())
 		})
 	})
@@ -907,7 +968,7 @@ var _ = Describe("OutputPlugin plugin", func() {
 				},
 			}
 
-			err = plugin.SendRecord(entry)
+			err = plugin.SendRecord(entry, nil)
 			Expect(err).NotTo(HaveOccurred(), "should ack the record without error in OtelCollector mode")
 			Expect(promtest.ToFloat64(testMetrics.DroppedLogs.WithLabelValues(namespace, "no_client"))).To(
 				BeNumerically(">", initialDropped), "DroppedLogs metric should be incremented",

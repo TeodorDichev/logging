@@ -17,7 +17,12 @@ type fakePlugin struct {
 }
 
 //nolint:revive // receiver-naming
-func (f *fakePlugin) SendRecord(_ types.OutputEntry) error {
+func (f *fakePlugin) ParseTag(_ string) map[string]any {
+	return nil
+}
+
+//nolint:revive // receiver-naming
+func (f *fakePlugin) SendRecord(_ types.OutputEntry, _ map[string]any) error {
 	return nil
 }
 

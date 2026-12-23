@@ -115,7 +115,7 @@ func FLBPluginInit(ctx unsafe.Pointer) int {
 // FLBPluginFlushCtx is called when the plugin is invoked to flush data
 //
 //export FLBPluginFlushCtx
-func FLBPluginFlushCtx(ctx, data unsafe.Pointer, length C.int, _ *C.char) int {
+func FLBPluginFlushCtx(ctx, data unsafe.Pointer, length C.int, tag *C.char) int {
 	a := app.Inst()
 	logger := a.Logger
 
@@ -138,6 +138,7 @@ func FLBPluginFlushCtx(ctx, data unsafe.Pointer, length C.int, _ *C.char) int {
 	var ts any
 	var record map[any]any
 
+	tagMeta := outputPlugin.ParseTag(C.GoString(tag))
 	dec := output.NewDecoder(data, int(length))
 
 	for {
@@ -163,7 +164,7 @@ func FLBPluginFlushCtx(ctx, data unsafe.Pointer, length C.int, _ *C.char) int {
 			Timestamp: timestamp,
 			Record:    toOutputRecord(record),
 		}
-		if err := outputPlugin.SendRecord(l); err != nil {
+		if err := outputPlugin.SendRecord(l, tagMeta); err != nil {
 			return output.FLB_RETRY
 		}
 	}

@@ -23,7 +23,9 @@ import (
 
 // OutputPlugin plugin interface
 type OutputPlugin interface {
-	SendRecord(log types.OutputEntry) error
+	// ParseTag extracts the kubernetes metadata from the tag of a fluent-bit chunk.
+	ParseTag(tag string) map[string]any
+	SendRecord(log types.OutputEntry, tagMeta map[string]any) error
 	Close()
 }
 
@@ -166,19 +168,41 @@ func NewPluginWithController(cfg *config.Config, logger logr.Logger, m *metrics.
 	return l, nil
 }
 
+// ParseTag implements OutputPlugin. It lets the caller parse the tag of a chunk once instead of once per record.
+func (l *logging) ParseTag(tag string) map[string]any {
+	if l.extractKubernetesMetadataRegexp == nil {
+		return nil
+	}
+
+	meta, err := parseKubernetesMetadata(tag, l.extractKubernetesMetadataRegexp)
+	if err != nil {
+		// Errors are not reported here: SendRecord falls back to the per-record extraction, which reports them.
+		return nil
+	}
+
+	return meta
+}
+
 // SendRecord sends fluent-bit records to logging as an entry.
 //
 // TODO: we receive map[any]any from fluent-bit,
 // we should convert it to corresponding otlp log record
 // with resource attributes reflecting k8s metadata and origin info
 // TODO: it shall also handle otlp log records directly when fluent-bit has otlp envelope enabled
-func (l *logging) SendRecord(log types.OutputEntry) error {
+func (l *logging) SendRecord(log types.OutputEntry, tagMeta map[string]any) error {
 	record := log.Record
 
 	// Check if metadata is missing // TODO: There is no point to have fallback as a configuration
+
+	// This is also correct when FallbackToTagWhenMetadataIsMissing is disabled: the tag regexp is only
+	// compiled when it is enabled, so there is no regexp to parse the chunk tag with, the caller passes a nil tagMeta, and this branch is never taken.
 	_, ok := record["kubernetes"]
-	if !ok && l.cfg.PluginConfig.KubernetesMetadata.FallbackToTagWhenMetadataIsMissing {
-		// Attempt to extract Kubernetes metadata from the tag
+	if !ok && tagMeta != nil {
+		// The chunk tag was already parsed once by the caller.
+		// tagMeta is shared between all records of the chunk.
+		record["kubernetes"] = tagMeta
+	} else if !ok && l.cfg.PluginConfig.KubernetesMetadata.FallbackToTagWhenMetadataIsMissing {
+		// Attempt to extract Kubernetes metadata from the tag stored in the record
 		err := extractKubernetesMetadataFromTag(
 			record,
 			l.cfg.PluginConfig.KubernetesMetadata.TagKey,

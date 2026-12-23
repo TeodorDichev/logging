@@ -349,7 +349,7 @@ func sendLogsForCluster(ctx *testContext, cluster *extensionsv1alpha1.Cluster, l
 			Record:    createLogRecord(clusterName, i),
 		}
 
-		err := ctx.plugin.SendRecord(entry)
+		err := ctx.plugin.SendRecord(entry, nil)
 		Expect(err).NotTo(HaveOccurred(),
 			"sending log %d for cluster %s should not error", i, clusterName)
 	}
