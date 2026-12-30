@@ -49,6 +49,14 @@ Verifies that the event-logger component correctly captures Kubernetes events an
 - Creates a test Kubernetes event in the fluent-bit namespace
 - Validates the event appears in Victoria-Logs
 
+## plugin/chunk-tag
+
+Verifies that the kubernetes metadata is taken from the tag of the fluent-bit chunk, as handed to the plugin by `FLBPluginFlushCtx`.
+- Deploys its own fluent-bit (`config/fluent-bit-chunk-tag.yaml`)
+- Uses dummy inputs with a hand-written chunk tag and records without kubernetes metadata
+- Uses an output with `fallback_to_tag_when_metadata_is_missing` enabled
+- Validates that the tag stored in the record is used when the chunk tag can not be parsed
+
 ## Dependencies
 
 The `e2e-framework` requires the following dependencies to be present on the machine where the tests are executed:
@@ -71,4 +79,5 @@ go test -v ./tests/e2e/... -args --feature "seed/logs"
 go test -v ./tests/e2e/... -args --feature "shoot/logs"
 go test -v ./tests/e2e/... -args --feature "systemd/logs"
 go test -v ./tests/e2e/... -args --feature "event-logger/basic"
+go test -v ./tests/e2e/ -run TestChunkTagMetadata
 ```

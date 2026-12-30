@@ -1,0 +1,41 @@
+# Fluent-bit configuration used only by the plugin/chunk-tag feature (see chunk_tag_test.go).
+#
+# The dummy inputs allow the chunk tag to be set by hand. None of the records carries a "kubernetes" key.
+# The records of the first input carry no tag either, so the only place the plugin can take the kubernetes metadata
+# from is the tag of the chunk. The records of the second input carry the tag themselves, as the chunk tag is
+# unusable, the plugin has to fall back to the tag stored in the record.
+service:
+  log_level: info
+  http_server: true
+
+pipeline:
+  inputs:
+    # the chunk tag points to shoot--logging--dev-01 / tag-from-chunk
+    - name: dummy
+      tag: kubernetes.var.log.containers.chunk-pod_shoot--logging--dev-01_tag-from-chunk-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef.log
+      rate: 1
+      dummy: '{"log":"metadata is taken from the chunk tag"}'
+
+    # the chunk tag can not be parsed, so the tag stored in the record 
+    # (shoot--logging--dev-03 / tag-from-record) has to be used
+    - name: dummy
+      tag: kubernetes.invalid
+      rate: 1
+      dummy: '{"log":"metadata is taken from the record tag","tag":"kubernetes.var.log.containers.record-pod_shoot--logging--dev-03_tag-from-record-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef.log"}'
+
+  outputs:
+    - name: gardener
+      match: "*"
+      seed_type: "otlp_http"
+      shoot_type: "otlp_http"
+      log_level: "debug"
+      endpoint: "victoria-logs-0.victoria-logs.fluent-bit.svc.cluster.local:9428"
+      endpoint_url_path: "/insert/opentelemetry/v1/logs"
+      insecure: true
+      origin: "chunk_tag"
+      hostname_value: "chunk-tag-e2e"
+      fallback_to_tag_when_metadata_is_missing: true
+      dynamic_host_path: '{"kubernetes": {"namespace_name": "namespace"}}'
+      dynamic_host_prefix: 'logging.'
+      dynamic_host_suffix: '.svc.cluster.local:9428'
+      dynamic_host_regex: '^shoot-'
