@@ -16,6 +16,9 @@ type FluentBitGardenerMetrics struct {
 	Errors *prometheus.CounterVec
 	// LogsWithoutMetadata is a prometheus metric which keeps the number of logs without metadata
 	LogsWithoutMetadata *prometheus.CounterVec
+	// TagMetadata is a prometheus metric which keeps the number of records with a problem resolving their
+	// kubernetes metadata from the tag (see the TagMetadata* constants)
+	TagMetadata *prometheus.CounterVec
 	// IncomingLogs is a prometheus metric which keeps the number of incoming logs
 	IncomingLogs *prometheus.CounterVec
 	// OutputClientLogs is a prometheus metric which keeps logs to the Output Client
@@ -52,6 +55,11 @@ func RegisterFluentBitGardenerMetrics(reg prometheus.Registerer) *FluentBitGarde
 			Name:      "logs_without_metadata_total",
 			Help:      "Total numbers of logs without metadata in the gardener output plugin",
 		}, []string{"type"}),
+		TagMetadata: promauto.With(reg).NewCounterVec(prometheus.CounterOpts{
+			Namespace: namespace,
+			Name:      "tag_metadata_total",
+			Help:      "Total number of records with a problem resolving their kubernetes metadata from the tag",
+		}, []string{"source"}),
 		IncomingLogs: promauto.With(reg).NewCounterVec(prometheus.CounterOpts{
 			Namespace: namespace,
 			Name:      "incoming_logs_total",

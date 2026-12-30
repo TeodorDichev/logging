@@ -7,14 +7,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"strings"
 	"sync"
 	"time"
 
 	gardencorev1beta1 "github.com/gardener/gardener/pkg/apis/core/v1beta1"
 	extensionsv1alpha1 "github.com/gardener/gardener/pkg/apis/extensions/v1alpha1"
 	"github.com/go-logr/logr"
-	"github.com/go-logr/logr/funcr"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	promtest "github.com/prometheus/client_golang/prometheus/testutil"
@@ -341,51 +339,53 @@ var _ = Describe("OutputPlugin plugin", func() {
 						Expect(promtest.ToFloat64(testMetrics.Errors.WithLabelValues(metrics.ErrorCanNotExtractMetadataFromTag))).To(BeZero())
 					})
 
-					Context("logging of mismatches", func() {
-						var logged []string
-
-						BeforeEach(func() {
-							logged = nil
-							capturing := funcr.New(func(prefix, args string) {
-								logged = append(logged, prefix+args)
-							}, funcr.Options{})
-
-							plugin.Close()
-							var err error
-							plugin, err = NewPlugin(cfg, capturing, testMetrics, nil)
-							Expect(err).NotTo(HaveOccurred())
-						})
-
-						mismatchLogs := func() []string {
-							var out []string
-							for _, line := range logged {
-								if strings.Contains(line, "chunk tag") {
-									out = append(out, line)
-								}
-							}
-
-							return out
+					Context("tag metadata metric", func() {
+						tagMetadata := func(source string) float64 {
+							return promtest.ToFloat64(testMetrics.TagMetadata.WithLabelValues(source))
 						}
 
-						It("should log when the record tag can not be parsed", func() {
+						// TODO(teodordichev): remove together with warnOnTagMismatch, the comparison of the record tag
+						// and the chunk tag is for testing only and will not be part of the production code.
+						It("should count a mismatch when the record tag yields different metadata", func() {
+							entry := types.OutputEntry{
+								Timestamp: time.Now(),
+								Record:    map[string]any{"log": "test", "tag": recordTag},
+							}
+
+							Expect(plugin.SendRecord(entry, plugin.ParseTag(flushTag))).To(Succeed())
+							Expect(tagMetadata(metrics.TagMetadataChunkAndRecordMismatch)).To(BeEquivalentTo(1))
+						})
+
+						// TODO(teodordichev): remove together with warnOnTagMismatch (testing only, see above).
+						It("should count a mismatch when the record tag can not be parsed", func() {
 							entry := types.OutputEntry{
 								Timestamp: time.Now(),
 								Record:    map[string]any{"log": "test", "tag": invalid},
 							}
 
 							Expect(plugin.SendRecord(entry, plugin.ParseTag(flushTag))).To(Succeed())
-							Expect(mismatchLogs()).To(HaveLen(1))
-							Expect(mismatchLogs()[0]).To(ContainSubstring("can not be parsed"))
+							Expect(tagMetadata(metrics.TagMetadataChunkAndRecordMismatch)).To(BeEquivalentTo(1))
 						})
 
-						It("should not log when the record has no tag", func() {
+						// TODO(teodordichev): remove together with warnOnTagMismatch (testing only, see above).
+						It("should not count a mismatch when the record has no tag", func() {
 							entry := types.OutputEntry{
 								Timestamp: time.Now(),
 								Record:    map[string]any{"log": "test"},
 							}
 
 							Expect(plugin.SendRecord(entry, plugin.ParseTag(flushTag))).To(Succeed())
-							Expect(mismatchLogs()).To(BeEmpty())
+							Expect(tagMetadata(metrics.TagMetadataChunkAndRecordMismatch)).To(BeZero())
+						})
+
+						It("should count the per-record fallback when the chunk tag is invalid", func() {
+							entry := types.OutputEntry{
+								Timestamp: time.Now(),
+								Record:    map[string]any{"log": "test", "tag": recordTag},
+							}
+
+							Expect(plugin.SendRecord(entry, plugin.ParseTag(invalid))).To(Succeed())
+							Expect(tagMetadata(metrics.TagMetadataRecordTagFallback)).To(BeEquivalentTo(1))
 						})
 					})
 

@@ -19,4 +19,7 @@ const (
 	ErrorSendRecord                   = "SendRecord"
 	ErrorInvalidRecordKey             = "InvalidRecordKey"
 	MissingMetadataType               = "Kubernetes"
+	// Metrics for testing the new per chunk tag parsing
+	TagMetadataRecordTagFallback      = "record_tag_fallback"
+	TagMetadataChunkAndRecordMismatch = "record_tag_mismatch"
 )

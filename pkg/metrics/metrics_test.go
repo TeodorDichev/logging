@@ -45,6 +45,10 @@ var _ = Describe("FluentBitGardenerMetrics", func() {
 			"# TYPE fluentbit_gardener_logs_without_metadata_total counter",
 			`fluentbit_gardener_logs_without_metadata_total{type="Kubernetes"} 1`,
 		),
+		Entry("fluentbit_gardener_tag_metadata_total",
+			"# TYPE fluentbit_gardener_tag_metadata_total counter",
+			`fluentbit_gardener_tag_metadata_total{source="record_tag_fallback"} 1`,
+		),
 		Entry("fluentbit_gardener_incoming_logs_total",
 			"# TYPE fluentbit_gardener_incoming_logs_total counter",
 			`fluentbit_gardener_incoming_logs_total{host="http://localhost"} 1`,
@@ -124,6 +128,7 @@ func scrapeMetrics(reg *prometheus.Registry, m *metrics.FluentBitGardenerMetrics
 	m.Clients.WithLabelValues("seed").Set(1)
 	m.Errors.WithLabelValues("test_error").Inc()
 	m.LogsWithoutMetadata.WithLabelValues("Kubernetes").Inc()
+	m.TagMetadata.WithLabelValues(metrics.TagMetadataRecordTagFallback).Inc()
 	m.IncomingLogs.WithLabelValues("http://localhost").Inc()
 	m.OutputClientLogs.WithLabelValues("http://localhost").Inc()
 	m.ExportedClientLogs.WithLabelValues("http://localhost").Inc()
