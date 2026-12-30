@@ -4,11 +4,11 @@
 // This file covers the extraction of the kubernetes metadata from the chunk tag.
 //
 // Why it is needed:
-// fluent-bit hands the tag of a chunk to FLBPluginFlushCtx, which parses it once per flush (OutputPlugin.ParseTag)
+// fluent-bit hands the tag of a chunk to FLBPluginFlushCtx, which parses it once per flush (parseTag)
 // and passes the result to every SendRecord call of that chunk.
 //
 // What the other tests do not cover:
-//   - pkg/plugin unit tests call SendRecord(entry, ParseTag(tag)) themselves. They verify the plugin contract,
+//   - pkg/plugin unit tests call SendRecord(entry, tagMeta) themselves. They verify the plugin contract,
 //     but not that FLBPluginFlushCtx really passes the tag of the chunk it received.
 //   - tests/plugin integration tests call SendRecord directly with a nil tag and a record that already carries
 //     the kubernetes metadata.

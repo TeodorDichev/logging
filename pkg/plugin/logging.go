@@ -24,8 +24,6 @@ import (
 
 // OutputPlugin plugin interface
 type OutputPlugin interface {
-	// ParseTag extracts the kubernetes metadata from the tag of a fluent-bit chunk.
-	ParseTag(tag string) map[string]any
 	SendRecord(log types.OutputEntry, tagMeta map[string]any) error
 	Close()
 }
@@ -167,25 +165,6 @@ func NewPluginWithController(cfg *config.Config, logger logr.Logger, m *metrics.
 	)
 
 	return l, nil
-}
-
-// ParseTag implements OutputPlugin. It lets the caller parse the tag of a chunk once instead of once per record.
-//
-// The returned map is shared by all records of the chunk passed to SendRecord, so it, and the record's
-// "kubernetes" entry it ends up in, must be treated as read-only by the whole pipeline. Mutating it would
-// leak the change into every other record of the chunk (and race with the asynchronous clients).
-func (l *logging) ParseTag(tag string) map[string]any {
-	if l.extractKubernetesMetadataRegexp == nil {
-		return nil
-	}
-
-	meta, err := parseKubernetesMetadata(tag, l.extractKubernetesMetadataRegexp)
-	if err != nil {
-		// Errors are not reported here: SendRecord falls back to the per-record extraction, which reports them.
-		return nil
-	}
-
-	return meta
 }
 
 // SendRecord sends fluent-bit records to logging as an entry.
@@ -349,7 +328,7 @@ func (l *logging) warnOnTagMismatch(record map[string]any, tagMeta map[string]an
 		return
 	}
 
-	recordMeta, err := parseKubernetesMetadata(recordTag, l.extractKubernetesMetadataRegexp)
+	recordMeta, err := ParseKubernetesMetadata(recordTag, l.extractKubernetesMetadataRegexp)
 	if err != nil || !reflect.DeepEqual(recordMeta, tagMeta) {
 		l.metrics.TagMetadata.WithLabelValues(metrics.TagMetadataChunkAndRecordMismatch).Inc()
 	}

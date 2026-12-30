@@ -13,6 +13,7 @@ import (
 	"net/http"
 	_ "net/http/pprof"
 	"reflect"
+	"regexp"
 	"strings"
 	"time"
 	"unsafe"
@@ -29,6 +30,14 @@ import (
 	"github.com/gardener/logging/v1/pkg/plugin"
 	"github.com/gardener/logging/v1/pkg/types"
 )
+
+// flbContext is the per output instance state kept in the fluent-bit plugin context.
+type flbContext struct {
+	// id identifies the plugin instance in the plugins registry
+	id string
+	// tagRe extracts the kubernetes metadata from the tag of a chunk. It is nil when the fallback to the tag is disabled.
+	tagRe *regexp.Regexp
+}
 
 // TODO(iypetrov): Refactor later to avoid global state + mixed responability of the components
 func init() {
@@ -66,7 +75,7 @@ func FLBPluginInit(ctx unsafe.Pointer) int {
 	dumpSchema()
 
 	// shall create only if not found in the context and in plugins slice
-	if id := output.FLBPluginGetContext(ctx); id != nil && a.PluginsRegistry.Contains(id.(string)) {
+	if fc, ok := output.FLBPluginGetContext(ctx).(flbContext); ok && a.PluginsRegistry.Contains(fc.id) {
 		logger.Info("[flb-go]", "outputPlugin already present")
 
 		return output.FLB_OK
@@ -102,8 +111,14 @@ func FLBPluginInit(ctx unsafe.Pointer) int {
 		return output.FLB_ERROR
 	}
 
+	// the regexp to parse the tag of a chunk with, only if the fallback to the tag is enabled
+	var tagRe *regexp.Regexp
+	if cfg.PluginConfig.KubernetesMetadata.FallbackToTagWhenMetadataIsMissing {
+		tagRe = regexp.MustCompile(cfg.PluginConfig.KubernetesMetadata.TagPrefix + cfg.PluginConfig.KubernetesMetadata.TagExpression)
+	}
+
 	// register outputPlugin instance, to be retrievable when sending logs
-	output.FLBPluginSetContext(ctx, id)
+	output.FLBPluginSetContext(ctx, flbContext{id: id, tagRe: tagRe})
 	// remember outputPlugin instance, required to cleanly dispose when fluent-bit is shutting down
 	a.PluginsRegistry.Set(id, outputPlugin)
 
@@ -119,9 +134,9 @@ func FLBPluginFlushCtx(ctx, data unsafe.Pointer, length C.int, tag *C.char) int 
 	a := app.Inst()
 	logger := a.Logger
 
-	var id string
-	var ok bool
-	if id, ok = output.FLBPluginGetContext(ctx).(string); !ok {
+	fc, ok := output.FLBPluginGetContext(ctx).(flbContext)
+	id := fc.id
+	if !ok {
 		logger.Info("output plugin id not found in context")
 
 		return output.FLB_ERROR
@@ -138,7 +153,7 @@ func FLBPluginFlushCtx(ctx, data unsafe.Pointer, length C.int, tag *C.char) int 
 	var ts any
 	var record map[any]any
 
-	tagMeta := outputPlugin.ParseTag(C.GoString(tag))
+	tagMeta := parseTag(C.GoString(tag), fc.tagRe)
 	dec := output.NewDecoder(data, int(length))
 
 	for {
@@ -184,9 +199,9 @@ func FLBPluginExitCtx(ctx unsafe.Pointer) int {
 	a := app.Inst()
 	logger := a.Logger
 
-	var id string
-	var ok bool
-	if id, ok = output.FLBPluginGetContext(ctx).(string); !ok {
+	fc, ok := output.FLBPluginGetContext(ctx).(flbContext)
+	id := fc.id
+	if !ok {
 		logger.Error(errors.New("not found"), "outputPlugin not found in context")
 
 		return output.FLB_ERROR
@@ -213,6 +228,25 @@ func FLBPluginExit() int {
 	a.Logger.Info("[flb-go] output plugin exit", "count", a.PluginsRegistry.Len())
 
 	return output.FLB_OK
+}
+
+// parseTag extracts the kubernetes metadata from the tag of a fluent-bit chunk with the given regular expression.
+// It returns nil if re is nil (the fallback to the tag is disabled) or if the tag does not match. Errors are not
+// reported here: SendRecord falls back to the per-record extraction, which reports them.
+//
+// The returned map is shared by all records of the chunk passed to SendRecord, so it, and the record's
+// "kubernetes" entry it ends up in, must be treated as read-only by the whole pipeline.
+func parseTag(tag string, re *regexp.Regexp) map[string]any {
+	if re == nil {
+		return nil
+	}
+
+	meta, err := plugin.ParseKubernetesMetadata(tag, re)
+	if err != nil {
+		return nil
+	}
+
+	return meta
 }
 
 func main() {}

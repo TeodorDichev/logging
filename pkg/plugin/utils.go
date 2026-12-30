@@ -17,6 +17,25 @@ const (
 	inCaseKubernetesMetadataIsMissing = 1
 )
 
+// ParseKubernetesMetadata applies the tag regex and returns the kubernetes metadata map it describes.
+//
+// A caller which parses the tag of a fluent-bit chunk once and passes the result to every SendRecord of that chunk
+// must treat the returned map as read-only: it is shared by all records of the chunk, so mutating it would leak the
+// change into every other record (and race with the asynchronous clients).
+func ParseKubernetesMetadata(tag string, re *regexp.Regexp) (map[string]any, error) {
+	matches := re.FindStringSubmatch(tag)
+	if len(matches) != subExpressionNumber {
+		return nil, fmt.Errorf("invalid format for tag %v. The tag should be in format: %s", tag, re.String())
+	}
+
+	return map[string]any{
+		podName:       matches[1],
+		namespaceName: matches[2],
+		containerName: matches[3],
+		containerID:   matches[4],
+	}, nil
+}
+
 // extractKubernetesMetadataFromTag extracts kubernetes metadata from a tag and adds it to the records map.
 // The tag should be in the format: pod_name.namespace_name.container_name.container_id
 // This is required since the fluent-bit does not use the kubernetes filter plugin, reason for it is to avoid querying
@@ -33,7 +52,7 @@ func extractKubernetesMetadataFromTag(record map[string]any, tagKey string, re *
 		return fmt.Errorf("the tag entry for key %q is missing or not a string, available keys: %v, value type: %T", tagKey, availableKeys, record[tagKey])
 	}
 
-	kubernetesMetaData, err := parseKubernetesMetadata(tag, re)
+	kubernetesMetaData, err := ParseKubernetesMetadata(tag, re)
 	if err != nil {
 		return err
 	}
@@ -41,21 +60,6 @@ func extractKubernetesMetadataFromTag(record map[string]any, tagKey string, re *
 	record["kubernetes"] = kubernetesMetaData
 
 	return nil
-}
-
-// parseKubernetesMetadata applies the tag regex and returns the kubernetes metadata map it describes.
-func parseKubernetesMetadata(tag string, re *regexp.Regexp) (map[string]any, error) {
-	matches := re.FindStringSubmatch(tag)
-	if len(matches) != subExpressionNumber {
-		return nil, fmt.Errorf("invalid format for tag %v. The tag should be in format: %s", tag, re.String())
-	}
-
-	return map[string]any{
-		podName:       matches[1],
-		namespaceName: matches[2],
-		containerName: matches[3],
-		containerID:   matches[4],
-	}, nil
 }
 
 func getDynamicHostName(records map[string]any, mapping map[string]any) string {

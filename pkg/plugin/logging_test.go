@@ -256,25 +256,15 @@ var _ = Describe("OutputPlugin plugin", func() {
 			Context("with metadata parsed from the chunk tag", func() {
 				const flushTag = "kube.test-pod_default_nginx-1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef.log"
 
-				It("should not parse the tag when the fallback is disabled", func() {
-					Expect(plugin.ParseTag(flushTag)).To(BeNil())
-				})
-
-				It("should parse the kubernetes metadata from the tag", func() {
-					cfg.PluginConfig.KubernetesMetadata.FallbackToTagWhenMetadataIsMissing = true
-					plugin.Close()
-					var err error
-					plugin, err = NewPlugin(cfg, logger, testMetrics, nil)
-					Expect(err).NotTo(HaveOccurred())
-
-					Expect(plugin.ParseTag(flushTag)).To(Equal(map[string]any{
+				// chunkMeta is what FLBPluginFlushCtx hands to SendRecord for flushTag (parsing the tag is tested there)
+				chunkMeta := func() map[string]any {
+					return map[string]any{
 						"pod_name":       "test-pod",
 						"namespace_name": "default",
 						"container_name": "nginx",
 						"container_id":   "1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef",
-					}))
-					Expect(plugin.ParseTag("invalid-tag-format")).To(BeNil())
-				})
+					}
+				}
 
 				It("should use the pre-parsed metadata without needing the tag in the record", func() {
 					cfg.PluginConfig.KubernetesMetadata.FallbackToTagWhenMetadataIsMissing = true
@@ -283,8 +273,7 @@ var _ = Describe("OutputPlugin plugin", func() {
 					plugin, err = NewPlugin(cfg, logger, testMetrics, nil)
 					Expect(err).NotTo(HaveOccurred())
 
-					tagMeta := plugin.ParseTag(flushTag)
-					Expect(tagMeta).NotTo(BeNil())
+					tagMeta := chunkMeta()
 
 					entry := types.OutputEntry{
 						Timestamp: time.Now(),
@@ -309,7 +298,7 @@ var _ = Describe("OutputPlugin plugin", func() {
 						Record:    map[string]any{"log": "test", "kubernetes": existing},
 					}
 
-					Expect(plugin.SendRecord(entry, plugin.ParseTag(flushTag))).To(Succeed())
+					Expect(plugin.SendRecord(entry, chunkMeta())).To(Succeed())
 					Expect(entry.Record["kubernetes"]).To(Equal(existing))
 				})
 
@@ -333,7 +322,7 @@ var _ = Describe("OutputPlugin plugin", func() {
 							Record:    map[string]any{"log": "test", "tag": recordTag},
 						}
 
-						Expect(plugin.SendRecord(entry, plugin.ParseTag(flushTag))).To(Succeed())
+						Expect(plugin.SendRecord(entry, chunkMeta())).To(Succeed())
 						Expect(entry.Record["kubernetes"]).To(HaveKeyWithValue("namespace_name", "default"))
 						Expect(entry.Record["kubernetes"]).To(HaveKeyWithValue("pod_name", "test-pod"))
 						Expect(promtest.ToFloat64(testMetrics.Errors.WithLabelValues(metrics.ErrorCanNotExtractMetadataFromTag))).To(BeZero())
@@ -352,7 +341,7 @@ var _ = Describe("OutputPlugin plugin", func() {
 								Record:    map[string]any{"log": "test", "tag": recordTag},
 							}
 
-							Expect(plugin.SendRecord(entry, plugin.ParseTag(flushTag))).To(Succeed())
+							Expect(plugin.SendRecord(entry, chunkMeta())).To(Succeed())
 							Expect(tagMetadata(metrics.TagMetadataChunkAndRecordMismatch)).To(BeEquivalentTo(1))
 						})
 
@@ -363,7 +352,7 @@ var _ = Describe("OutputPlugin plugin", func() {
 								Record:    map[string]any{"log": "test", "tag": invalid},
 							}
 
-							Expect(plugin.SendRecord(entry, plugin.ParseTag(flushTag))).To(Succeed())
+							Expect(plugin.SendRecord(entry, chunkMeta())).To(Succeed())
 							Expect(tagMetadata(metrics.TagMetadataChunkAndRecordMismatch)).To(BeEquivalentTo(1))
 						})
 
@@ -374,7 +363,7 @@ var _ = Describe("OutputPlugin plugin", func() {
 								Record:    map[string]any{"log": "test"},
 							}
 
-							Expect(plugin.SendRecord(entry, plugin.ParseTag(flushTag))).To(Succeed())
+							Expect(plugin.SendRecord(entry, chunkMeta())).To(Succeed())
 							Expect(tagMetadata(metrics.TagMetadataChunkAndRecordMismatch)).To(BeZero())
 						})
 
@@ -384,44 +373,35 @@ var _ = Describe("OutputPlugin plugin", func() {
 								Record:    map[string]any{"log": "test", "tag": recordTag},
 							}
 
-							Expect(plugin.SendRecord(entry, plugin.ParseTag(invalid))).To(Succeed())
+							Expect(plugin.SendRecord(entry, nil)).To(Succeed())
 							Expect(tagMetadata(metrics.TagMetadataRecordTagFallback)).To(BeEquivalentTo(1))
 						})
 					})
 
 					It("should fall back to the record tag when the chunk tag is invalid", func() {
-						Expect(plugin.ParseTag(invalid)).To(BeNil())
-
 						entry := types.OutputEntry{
 							Timestamp: time.Now(),
 							Record:    map[string]any{"log": "test", "tag": recordTag},
 						}
 
-						Expect(plugin.SendRecord(entry, plugin.ParseTag(invalid))).To(Succeed())
+						Expect(plugin.SendRecord(entry, nil)).To(Succeed())
 						Expect(entry.Record["kubernetes"]).To(HaveKeyWithValue("namespace_name", "other-ns"))
 						Expect(entry.Record["kubernetes"]).To(HaveKeyWithValue("pod_name", "other-pod"))
 						Expect(promtest.ToFloat64(testMetrics.Errors.WithLabelValues(metrics.ErrorCanNotExtractMetadataFromTag))).To(BeZero())
 					})
 
 					It("should count one error per record when neither tag is valid", func() {
-						tagMeta := plugin.ParseTag(invalid)
-						Expect(tagMeta).To(BeNil())
-
 						const records = 3
 						for range records {
 							entry := types.OutputEntry{
 								Timestamp: time.Now(),
 								Record:    map[string]any{"log": "test", "tag": invalid},
 							}
-							Expect(plugin.SendRecord(entry, tagMeta)).To(Succeed())
+							Expect(plugin.SendRecord(entry, nil)).To(Succeed())
 							Expect(entry.Record).NotTo(HaveKey("kubernetes"))
 						}
 
 						Expect(promtest.ToFloat64(testMetrics.Errors.WithLabelValues(metrics.ErrorCanNotExtractMetadataFromTag))).To(BeEquivalentTo(records))
-					})
-
-					It("should not parse an empty chunk tag", func() {
-						Expect(plugin.ParseTag("")).To(BeNil())
 					})
 				})
 			})
