@@ -6,6 +6,7 @@ package plugin // nolint:revive // var-naming the plugin package is the main ent
 import (
 	"context"
 	"errors"
+	"reflect"
 	"regexp"
 	"sync"
 
@@ -187,6 +188,29 @@ func (l *logging) ParseTag(tag string) map[string]any {
 	return meta
 }
 
+// warnOnTagMismatch extracts the kubernetes metadata from the tag stored in the record and compares it to the
+// metadata parsed from the chunk tag. It logs if they differ. Records without a tag entry are skipped.
+func (l *logging) warnOnTagMismatch(record map[string]any, tagMeta map[string]any) {
+	tagKey := l.cfg.PluginConfig.KubernetesMetadata.TagKey
+	recordTag, ok := record[tagKey].(string)
+	if !ok {
+		return
+	}
+
+	recordMeta, err := parseKubernetesMetadata(recordTag, l.extractKubernetesMetadataRegexp)
+	if err != nil {
+		l.logger.Info("tag stored in the record can not be parsed, using the metadata of the chunk tag",
+			"tag_key", tagKey, "record_tag", recordTag, "chunk_metadata", tagMeta, "error", err.Error())
+
+		return
+	}
+
+	if !reflect.DeepEqual(recordMeta, tagMeta) {
+		l.logger.Info("metadata of the record tag differs from the metadata of the chunk tag, using the chunk tag",
+			"tag_key", tagKey, "record_tag", recordTag, "record_metadata", recordMeta, "chunk_metadata", tagMeta)
+	}
+}
+
 // SendRecord sends fluent-bit records to logging as an entry.
 //
 // TODO: we receive map[any]any from fluent-bit,
@@ -205,7 +229,13 @@ func (l *logging) SendRecord(log types.OutputEntry, tagMeta map[string]any) erro
 		// The chunk tag was already parsed once by the caller.
 		// tagMeta is shared between all records of the chunk.
 		record["kubernetes"] = tagMeta
+
+		//TODO(teodordichev): remove
+		l.warnOnTagMismatch(record, tagMeta)
 	} else if !ok && l.cfg.PluginConfig.KubernetesMetadata.FallbackToTagWhenMetadataIsMissing {
+		// TODO(teodordichev): remove
+		l.logger.Info("DEBUG: went down else-if path (per-record tag extraction)")
+
 		// Attempt to extract Kubernetes metadata from the tag stored in the record
 		err := extractKubernetesMetadataFromTag(
 			record,
