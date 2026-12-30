@@ -7,12 +7,14 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
 	gardencorev1beta1 "github.com/gardener/gardener/pkg/apis/core/v1beta1"
 	extensionsv1alpha1 "github.com/gardener/gardener/pkg/apis/extensions/v1alpha1"
 	"github.com/go-logr/logr"
+	"github.com/go-logr/logr/funcr"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	promtest "github.com/prometheus/client_golang/prometheus/testutil"
@@ -311,6 +313,116 @@ var _ = Describe("OutputPlugin plugin", func() {
 
 					Expect(plugin.SendRecord(entry, plugin.ParseTag(flushTag))).To(Succeed())
 					Expect(entry.Record["kubernetes"]).To(Equal(existing))
+				})
+
+				Context("when the chunk tag and the record tag differ", func() {
+					const (
+						recordTag = "kube.other-pod_other-ns_other-container-abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890.log"
+						invalid   = "invalid-tag-format"
+					)
+
+					BeforeEach(func() {
+						cfg.PluginConfig.KubernetesMetadata.FallbackToTagWhenMetadataIsMissing = true
+						plugin.Close()
+						var err error
+						plugin, err = NewPlugin(cfg, logger, testMetrics, nil)
+						Expect(err).NotTo(HaveOccurred())
+					})
+
+					It("should use the chunk tag over the tag stored in the record", func() {
+						entry := types.OutputEntry{
+							Timestamp: time.Now(),
+							Record:    map[string]any{"log": "test", "tag": recordTag},
+						}
+
+						Expect(plugin.SendRecord(entry, plugin.ParseTag(flushTag))).To(Succeed())
+						Expect(entry.Record["kubernetes"]).To(HaveKeyWithValue("namespace_name", "default"))
+						Expect(entry.Record["kubernetes"]).To(HaveKeyWithValue("pod_name", "test-pod"))
+						Expect(promtest.ToFloat64(testMetrics.Errors.WithLabelValues(metrics.ErrorCanNotExtractMetadataFromTag))).To(BeZero())
+					})
+
+					Context("logging of mismatches", func() {
+						var logged []string
+
+						BeforeEach(func() {
+							logged = nil
+							capturing := funcr.New(func(prefix, args string) {
+								logged = append(logged, prefix+args)
+							}, funcr.Options{})
+
+							plugin.Close()
+							var err error
+							plugin, err = NewPlugin(cfg, capturing, testMetrics, nil)
+							Expect(err).NotTo(HaveOccurred())
+						})
+
+						mismatchLogs := func() []string {
+							var out []string
+							for _, line := range logged {
+								if strings.Contains(line, "chunk tag") {
+									out = append(out, line)
+								}
+							}
+
+							return out
+						}
+
+						It("should log when the record tag can not be parsed", func() {
+							entry := types.OutputEntry{
+								Timestamp: time.Now(),
+								Record:    map[string]any{"log": "test", "tag": invalid},
+							}
+
+							Expect(plugin.SendRecord(entry, plugin.ParseTag(flushTag))).To(Succeed())
+							Expect(mismatchLogs()).To(HaveLen(1))
+							Expect(mismatchLogs()[0]).To(ContainSubstring("can not be parsed"))
+						})
+
+						It("should not log when the record has no tag", func() {
+							entry := types.OutputEntry{
+								Timestamp: time.Now(),
+								Record:    map[string]any{"log": "test"},
+							}
+
+							Expect(plugin.SendRecord(entry, plugin.ParseTag(flushTag))).To(Succeed())
+							Expect(mismatchLogs()).To(BeEmpty())
+						})
+					})
+
+					It("should fall back to the record tag when the chunk tag is invalid", func() {
+						Expect(plugin.ParseTag(invalid)).To(BeNil())
+
+						entry := types.OutputEntry{
+							Timestamp: time.Now(),
+							Record:    map[string]any{"log": "test", "tag": recordTag},
+						}
+
+						Expect(plugin.SendRecord(entry, plugin.ParseTag(invalid))).To(Succeed())
+						Expect(entry.Record["kubernetes"]).To(HaveKeyWithValue("namespace_name", "other-ns"))
+						Expect(entry.Record["kubernetes"]).To(HaveKeyWithValue("pod_name", "other-pod"))
+						Expect(promtest.ToFloat64(testMetrics.Errors.WithLabelValues(metrics.ErrorCanNotExtractMetadataFromTag))).To(BeZero())
+					})
+
+					It("should count one error per record when neither tag is valid", func() {
+						tagMeta := plugin.ParseTag(invalid)
+						Expect(tagMeta).To(BeNil())
+
+						const records = 3
+						for range records {
+							entry := types.OutputEntry{
+								Timestamp: time.Now(),
+								Record:    map[string]any{"log": "test", "tag": invalid},
+							}
+							Expect(plugin.SendRecord(entry, tagMeta)).To(Succeed())
+							Expect(entry.Record).NotTo(HaveKey("kubernetes"))
+						}
+
+						Expect(promtest.ToFloat64(testMetrics.Errors.WithLabelValues(metrics.ErrorCanNotExtractMetadataFromTag))).To(BeEquivalentTo(records))
+					})
+
+					It("should not parse an empty chunk tag", func() {
+						Expect(plugin.ParseTag("")).To(BeNil())
+					})
 				})
 			})
 

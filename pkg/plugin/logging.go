@@ -169,6 +169,10 @@ func NewPluginWithController(cfg *config.Config, logger logr.Logger, m *metrics.
 }
 
 // ParseTag implements OutputPlugin. It lets the caller parse the tag of a chunk once instead of once per record.
+//
+// The returned map is shared by all records of the chunk passed to SendRecord, so it, and the record's
+// "kubernetes" entry it ends up in, must be treated as read-only by the whole pipeline. Mutating it would
+// leak the change into every other record of the chunk (and race with the asynchronous clients).
 func (l *logging) ParseTag(tag string) map[string]any {
 	if l.extractKubernetesMetadataRegexp == nil {
 		return nil
